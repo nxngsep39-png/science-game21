@@ -1,0 +1,1173 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>GeoQuest AR: ภารกิจสำรวจหินและแร่</title>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- MediaPipe Libraries -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+
+    <!-- Custom Tailwind Configuration & CSS -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        glass: 'rgba(255, 255, 255, 0.15)',
+                        glassDark: 'rgba(0, 0, 0, 0.5)',
+                        neonCyan: '#00f3ff',
+                        neonPurple: '#bc13fe'
+                    },
+                    fontFamily: {
+                        sans: ['Sarabun', 'Inter', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;600;700&display=swap" rel="stylesheet">
+
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%);
+            color: white;
+            font-family: 'Sarabun', sans-serif;
+            touch-action: none; /* Prevent scroll on touch devices */
+        }
+
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+            border-radius: 1rem;
+        }
+
+        .glass-button {
+            background: linear-gradient(45deg, rgba(0,243,255,0.2), rgba(188,19,254,0.2));
+            backdrop-filter: blur(5px);
+            border: 1px solid rgba(0, 243, 255, 0.5);
+            transition: all 0.3s ease;
+        }
+        .glass-button:hover {
+            box-shadow: 0 0 15px rgba(0, 243, 255, 0.6);
+            transform: translateY(-2px);
+            background: linear-gradient(45deg, rgba(0,243,255,0.4), rgba(188,19,254,0.4));
+        }
+
+        /* Video and Canvas Mirroring */
+        #webcam_video {
+            display: none; /* Hide the raw video element, we will draw it on canvas */
+        }
+        
+        #output_canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            object-fit: cover;
+            transform: scaleX(-1); /* Mirror correction for visual display */
+            z-index: 1;
+        }
+
+        #bg_particles {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 2;
+            pointer-events: none;
+        }
+
+        /* UI Layer */
+        #ui_layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 10;
+            pointer-events: none; /* Let clicks pass through if needed, manage per element */
+        }
+
+        /* Interactive elements need pointer events */
+        .interactive {
+            pointer-events: auto;
+        }
+
+        /* Cursor */
+        #face_cursor {
+            position: absolute;
+            width: 30px;
+            height: 30px;
+            background: radial-gradient(circle, #00f3ff 0%, transparent 70%);
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            z-index: 50;
+            pointer-events: none;
+            box-shadow: 0 0 20px #00f3ff;
+            transition: transform 0.1s ease-out;
+            display: none; /* Hidden until tracking starts */
+        }
+
+        .cursor-active {
+            transform: translate(-50%, -50%) scale(1.5) !important;
+            background: radial-gradient(circle, #00ff88 0%, transparent 70%) !important;
+            box-shadow: 0 0 30px #00ff88 !important;
+        }
+
+        /* Animations */
+        @keyframes float {
+            0% { transform: translateY(0px); }
+            50% { transform: translateY(-10px); }
+            100% { transform: translateY(0px); }
+        }
+        .animate-float { animation: float 3s ease-in-out infinite; }
+        
+        @keyframes pulse-glow {
+            0% { box-shadow: 0 0 10px rgba(0,243,255,0.5); }
+            50% { box-shadow: 0 0 25px rgba(0,243,255,0.9); }
+            100% { box-shadow: 0 0 10px rgba(0,243,255,0.5); }
+        }
+        .glow-pulse { animation: pulse-glow 2s infinite; }
+
+        /* Level Specific Classes */
+        .mineral-item {
+            position: absolute;
+            width: 80px;
+            height: 80px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            font-size: 0.9rem;
+            text-align: center;
+            color: white;
+            text-shadow: 1px 1px 2px black;
+            transition: transform 0.2s;
+        }
+        .product-zone {
+            position: absolute;
+            width: 120px;
+            height: 120px;
+            border: 2px dashed #bc13fe;
+            border-radius: 1rem;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            background: rgba(188, 19, 254, 0.1);
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Camera Layer -->
+    <video id="webcam_video" autoplay playsinline style="display: none;"></video>
+    <canvas id="output_canvas"></canvas>
+    <canvas id="bg_particles"></canvas>
+
+    <!-- Face Tracking Cursor -->
+    <div id="face_cursor"></div>
+
+    <!-- UI Layer -->
+    <div id="ui_layer" class="w-full h-full flex flex-col">
+        
+        <!-- Top HUD -->
+        <div id="hud" class="w-full p-4 flex justify-between items-start hidden">
+            <div class="glass-panel px-4 py-2 flex flex-col">
+                <span class="text-sm text-gray-300">ด่านที่ <span id="hud_level">1</span>/3</span>
+                <span class="text-xl font-bold text-neonCyan" id="hud_title">โรงงานจับคู่แร่</span>
+            </div>
+            
+            <div class="glass-panel px-6 py-2 flex items-center space-x-6">
+                <div class="flex flex-col items-center">
+                    <span class="text-xs text-gray-300">คะแนน</span>
+                    <span class="text-2xl font-bold text-yellow-400" id="hud_score">0</span>
+                </div>
+                <div class="flex flex-col items-center">
+                    <span class="text-xs text-gray-300">เวลา</span>
+                    <span class="text-2xl font-bold text-white" id="hud_time">60</span>
+                </div>
+                <div class="flex flex-col items-center hidden" id="hud_combo_container">
+                    <span class="text-xs text-neonPurple">COMBO</span>
+                    <span class="text-xl font-bold text-neonPurple" id="hud_combo">x1</span>
+                </div>
+            </div>
+            
+            <div class="glass-panel px-3 py-1 flex flex-col items-end">
+                <span class="text-xs text-gray-400" id="fps_counter">FPS: 60</span>
+                <span class="text-xs text-green-400" id="tracking_status">Tracking: Active</span>
+            </div>
+        </div>
+
+        <!-- Start Screen -->
+        <div id="start_screen" class="interactive absolute inset-0 flex flex-col items-center justify-center bg-black/60 backdrop-blur-sm z-50">
+            <div class="glass-panel p-8 max-w-md w-full text-center animate-float">
+                <div class="text-6xl mb-4">🌍</div>
+                <h1 class="text-3xl font-bold mb-2 text-transparent bg-clip-text bg-gradient-to-r from-neonCyan to-neonPurple">GeoQuest AR</h1>
+                <p class="text-gray-200 mb-6 text-sm">ภารกิจสำรวจการใช้ประโยชน์ของหินและแร่ในชีวิตประจำวัน</p>
+                
+                <div class="bg-blue-900/40 p-4 rounded-lg mb-6 text-left text-sm border border-blue-500/30">
+                    <h3 class="font-bold text-blue-300 mb-2">🎮 วิธีการเล่น (เล่นด้วยใบหน้า!)</h3>
+                    <ul class="list-disc pl-5 space-y-1 text-gray-200">
+                        <li>ขยับใบหน้าเพื่อเลื่อน Cursor บนหน้าจอ</li>
+                        <li><strong>ด่าน 1:</strong> นำ Cursor ไปจ่อที่แร่เพื่อหยิบ แล้วนำไปวางในช่องผลิตภัณฑ์</li>
+                        <li><strong>ด่าน 2:</strong> เอียงตัวซ้าย-ขวา เพื่อบังคับยานรับแร่ หลบขยะ</li>
+                        <li><strong>ด่าน 3:</strong> เลื่อน Cursor ไปฝั่งซ้ายหรือขวาเพื่อตอบคำถาม</li>
+                    </ul>
+                    <p class="mt-2 text-xs text-yellow-300">*หากไม่มีกล้อง สามารถใช้ เมาส์ หรือ นิ้วสัมผัส แทนได้</p>
+                </div>
+
+                <button id="btn_start" class="glass-button w-full py-3 rounded-full font-bold text-lg text-white">
+                    เริ่มภารกิจ
+                </button>
+                <p id="loading_text" class="text-sm text-neonCyan mt-4 hidden glow-pulse">กำลังโหลด AI Face Tracking...</p>
+            </div>
+        </div>
+
+        <!-- Game Container (Dynamic Content) -->
+        <div id="game_container" class="interactive flex-1 relative hidden overflow-hidden w-full h-full">
+            <!-- Content injected via JS -->
+        </div>
+
+        <!-- Victory Screen -->
+        <div id="victory_screen" class="interactive absolute inset-0 flex flex-col items-center justify-center bg-black/80 backdrop-blur-md z-50 hidden">
+            <div class="glass-panel p-8 max-w-lg w-full text-center">
+                <h2 class="text-4xl font-bold text-yellow-400 mb-2">🎉 ภารกิจสำเร็จ!</h2>
+                <h3 class="text-xl text-white mb-6">Master Geologist</h3>
+                
+                <div class="flex justify-center space-x-2 mb-6" id="star_container">
+                    <!-- Stars injected here -->
+                </div>
+
+                <div class="grid grid-cols-2 gap-4 mb-8">
+                    <div class="bg-white/10 p-4 rounded-lg">
+                        <div class="text-sm text-gray-300">คะแนนรวม</div>
+                        <div class="text-3xl font-bold text-neonCyan" id="final_score">0</div>
+                    </div>
+                    <div class="bg-white/10 p-4 rounded-lg">
+                        <div class="text-sm text-gray-300">เวลาที่ใช้</div>
+                        <div class="text-3xl font-bold text-neonCyan"><span id="final_time">0</span> วินาที</div>
+                    </div>
+                </div>
+
+                <button id="btn_restart" class="glass-button w-full py-3 rounded-full font-bold text-lg text-white">
+                    เล่นใหม่อีกครั้ง
+                </button>
+            </div>
+        </div>
+
+        <!-- Level Complete / Fact Screen (เพิ่มใหม่) -->
+        <div id="level_complete_screen" class="interactive absolute inset-0 flex flex-col items-center justify-center bg-black/80 backdrop-blur-md z-50 hidden">
+            <div class="glass-panel p-8 max-w-lg w-full text-center animate-float">
+                <h2 class="text-3xl font-bold text-green-400 mb-4">✨ ผ่านภารกิจ!</h2>
+                <div class="bg-blue-900/40 p-6 rounded-lg mb-6 text-left border border-blue-500/30 shadow-[0_0_15px_rgba(0,243,255,0.3)]">
+                    <h3 class="font-bold text-yellow-300 mb-3 text-xl flex items-center">
+                        <span class="text-2xl mr-2">💡</span> เกร็ดความรู้
+                    </h3>
+                    <p id="level_fact_text" class="text-gray-100 text-lg leading-relaxed"></p>
+                </div>
+                <button id="btn_next_level" class="glass-button w-full py-3 rounded-full font-bold text-lg text-white">
+                    ไปด่านถัดไป ➔
+                </button>
+            </div>
+        </div>
+        
+    </div>
+
+    <script>
+        // --- 1. Global State & Data ---
+        const GameState = {
+            level: 0,
+            score: 0,
+            combo: 0,
+            timeLeft: 0,
+            totalTime: 0,
+            isPlaying: false,
+            isTracking: false,
+            fallbackMode: false,
+            cursor: { x: window.innerWidth/2, y: window.innerHeight/2, active: false }
+        };
+
+        const LevelData = [
+            {
+                type: 'match',
+                title: "โรงงานแปรรูปหินและแร่",
+                time: 30,
+                desc: "จับคู่หิน/แร่ กับผลิตภัณฑ์ในชีวิตประจำวันให้ถูกต้อง",
+                fact: "แร่ทัลก์เป็นแร่ที่อ่อนที่สุดจึงนำมาทำแป้งฝุ่น หินแกรนิตมีความแข็งทนทานจึงใช้ทำวัสดุก่อสร้าง และฟลูออไรต์ช่วยป้องกันฟันผุในยาสีฟัน",
+                items: [
+                    { id: 1, name: 'แร่ทัลก์', product: 'แป้งฝุ่น', color: '#e2e8f0', desc: 'อ่อนนุ่มที่สุด' },
+                    { id: 2, name: 'หินปูน', product: 'ปูนซีเมนต์', color: '#94a3b8', desc: 'ผสมทำก่อสร้าง' },
+                    { id: 3, name: 'แร่ฟลูออไรต์', product: 'ยาสีฟัน', color: '#8b5cf6', desc: 'ป้องกันฟันผุ' },
+                    { id: 4, name: 'หินแกรนิต', product: 'ครก/เคาน์เตอร์', color: '#475569', desc: 'แข็งแรงทนทาน' }
+                ]
+            },
+            {
+                type: 'catch',
+                title: "นักสำรวจแร่เทคโนโลยี",
+                time: 30,
+                desc: "เลื่อนหน้าซ้าย-ขวา เพื่อเก็บแร่ที่มีประโยชน์ หลบขยะ!",
+                fact: "สมาร์ตโฟนและอุปกรณ์อิเล็กทรอนิกส์มีส่วนประกอบของแร่มากมาย เช่น ควอตซ์ในหน้าจอแก้ว ทองคำและทองแดงในแผงวงจรเพราะนำไฟฟ้าได้ดีเยี่ยม",
+                targets: [
+                    { name: 'ควอตซ์', type: 'good', points: 10, color: '#fcd34d' },
+                    { name: 'ทองคำ', type: 'good', points: 20, color: '#fbbf24' },
+                    { name: 'ทองแดง', type: 'good', points: 10, color: '#f97316' }
+                ],
+                enemies: [
+                    { name: 'ขยะพลาสติก', type: 'bad', points: -15, color: '#ef4444' }
+                ]
+            },
+            {
+                type: 'quiz',
+                title: "ปริศนาธรณีวิทยา",
+                time: 30,
+                desc: "เลื่อน Cursor ไปซ้ายหรือขวาเพื่อตอบคำถาม",
+                fact: "ยอดเยี่ยม! การเลือกใช้หินและแร่ในชีวิตประจำวัน ต้องพิจารณาจากสมบัติเฉพาะตัว เช่น ความแข็ง การนำไฟฟ้า หรือการทนความร้อน เพื่อให้เกิดประโยชน์สูงสุด",
+                questions: [
+                    { q: "แร่ชนิดใดนำมาทำสายไฟเพราะนำไฟฟ้าได้ดี?", opts: ["ทองแดง", "ควอตซ์"], ans: 0 },
+                    { q: "หินชนิดใดเกิดจากการแปรสภาพของหินปูน นิยมทำรูปสลัก?", opts: ["หินชนวน", "หินอ่อน"], ans: 1 },
+                    { q: "แร่ที่ใช้เป็นส่วนประกอบหลักในการทำกระจกคือ?", opts: ["ควอตซ์", "ยิปซัม"], ans: 0 },
+                    { q: "หินชนิดใดมีความแข็งแรงทนทาน นิยมใช้ทำครกและปูพื้น?", opts: ["หินแกรนิต", "หินทราย"], ans: 0 },
+                    { q: "แร่ที่มีความอ่อนนุ่มที่สุด นิยมนำมาทำเป็นแป้งฝุ่นทาตัวคือ?", opts: ["แร่ทัลก์", "แร่ฟลูออไรต์"], ans: 0 },
+                    { q: "หินชนิดใดใช้เป็นส่วนผสมสำคัญในการผลิตปูนซีเมนต์?", opts: ["หินปูน", "หินพัมมิซ"], ans: 0 },
+                    { q: "แร่ชนิดใดช่วยป้องกันฟันผุ จึงมักผสมอยู่ในยาสีฟัน?", opts: ["แร่ยิปซัม", "แร่ฟลูออไรต์"], ans: 1 },
+                    { q: "หินชนิดใดมีรูพรุนและลอยน้ำได้ นิยมใช้ใช้ขัดถูผิวหนัง?", opts: ["หินพัมมิซ", "หินบะซอลต์"], ans: 0 },
+                    { q: "แร่ชนิดใดมีสีเหลืองสุกปลั่ง นิยมนำมาทำเครื่องประดับและมีมูลค่าสูง?", opts: ["ทองแดง", "ทองคำ"], ans: 1 },
+                    { q: "แร่ชนิดใดนำมาใช้ทำไส้ดินสอเขียนหนังสือ?", opts: ["แกรไฟต์", "ควอตซ์"], ans: 0 }
+                ]
+            }
+        ];
+
+        // --- 2. Audio Engine (Web Audio API) ---
+        let audioCtx;
+        
+        // BGM Variables (คอร์ดเพลงพื้นหลัง)
+        let isBgmPlaying = false;
+        let bgmTimeout;
+        let chordIndex = 0;
+        const bgmChords = [
+            [261.63, 329.63, 392.00], // C Major
+            [220.00, 261.63, 329.63], // A Minor
+            [174.61, 220.00, 261.63], // F Major
+            [196.00, 246.94, 293.66]  // G Major
+        ];
+
+        function initAudio() {
+            if(!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+            if(audioCtx.state === 'suspended') audioCtx.resume();
+        }
+
+        function playSound(type) {
+            if(!audioCtx) return;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            
+            if (type === 'success') {
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(523.25, audioCtx.currentTime); // C5
+                osc.frequency.exponentialRampToValueAtTime(1046.50, audioCtx.currentTime + 0.1); // C6
+                gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.3);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.3);
+            } else if (type === 'error') {
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(150, audioCtx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(100, audioCtx.currentTime + 0.2);
+                gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.2);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.2);
+            } else if (type === 'grab') {
+                osc.type = 'square';
+                osc.frequency.setValueAtTime(400, audioCtx.currentTime);
+                gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.1);
+            } else if (type === 'level_clear') {
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(440, audioCtx.currentTime); // A4
+                osc.frequency.setValueAtTime(554.37, audioCtx.currentTime + 0.1); // C#5
+                osc.frequency.setValueAtTime(659.25, audioCtx.currentTime + 0.2); // E5
+                osc.frequency.setValueAtTime(880, audioCtx.currentTime + 0.3); // A5
+                gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.6);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.6);
+            }
+        }
+
+        // --- STREAMING_CHUNK:Background Music System... ---
+        function playBGMNote(freq, type, duration, vol, startTime) {
+            if(!audioCtx) return;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, startTime);
+            
+            // Fade in/out นุ่มนวล
+            gain.gain.setValueAtTime(0, startTime);
+            gain.gain.linearRampToValueAtTime(vol, startTime + duration * 0.2);
+            gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
+
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(startTime);
+            osc.stop(startTime + duration);
+        }
+
+        function startBGM() {
+            if (isBgmPlaying) return;
+            isBgmPlaying = true;
+            
+            function scheduleLoop() {
+                if (!isBgmPlaying) return;
+                
+                const chord = bgmChords[chordIndex];
+                const now = audioCtx.currentTime;
+                
+                // 1. เล่นเสียงพื้นหลังรองพื้น (Pad - เสียงทุ้มต่ำและเบามาก)
+                chord.forEach(freq => {
+                    playBGMNote(freq / 2, 'sine', 2.0, 0.03, now); 
+                });
+                
+                // 2. เล่นเสียง Arpeggio เคลื่อนไหว (ดนตรีจังหวะวิ้งๆ)
+                playBGMNote(chord[0], 'triangle', 0.5, 0.02, now);
+                playBGMNote(chord[1], 'triangle', 0.5, 0.02, now + 0.5);
+                playBGMNote(chord[2], 'triangle', 0.5, 0.02, now + 1.0);
+                playBGMNote(chord[1], 'triangle', 0.5, 0.02, now + 1.5);
+
+                chordIndex = (chordIndex + 1) % bgmChords.length;
+                
+                // วนลูปทุกๆ 2 วินาที
+                bgmTimeout = setTimeout(scheduleLoop, 2000); 
+            }
+            scheduleLoop();
+        }
+
+        function stopBGM() {
+            isBgmPlaying = false;
+            clearTimeout(bgmTimeout);
+        }
+
+        // --- STREAMING_CHUNK:MediaPipe Face Tracking Setup... ---
+        const videoElement = document.getElementById('webcam_video');
+        const canvasElement = document.getElementById('output_canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const cursorEl = document.getElementById('face_cursor');
+
+        let faceMesh;
+        let camera;
+
+        async function initMediaPipe() {
+            document.getElementById('btn_start').style.display = 'none';
+            document.getElementById('loading_text').style.display = 'block';
+
+            try {
+                faceMesh = new FaceMesh({locateFile: (file) => {
+                    return `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`;
+                }});
+                
+                faceMesh.setOptions({
+                    maxNumFaces: 1,
+                    refineLandmarks: false,
+                    minDetectionConfidence: 0.5,
+                    minTrackingConfidence: 0.5
+                });
+                
+                faceMesh.onResults(onResults);
+
+                camera = new Camera(videoElement, {
+                    onFrame: async () => {
+                        await faceMesh.send({image: videoElement});
+                    },
+                    width: 640,
+                    height: 480
+                });
+                
+                await camera.start();
+                GameState.isTracking = true;
+                document.getElementById('tracking_status').innerText = 'Tracking: Active';
+                document.getElementById('tracking_status').className = 'text-xs text-green-400';
+                
+                startGame();
+            } catch (err) {
+                console.error("Camera access denied or error:", err);
+                enableFallbackMode();
+            }
+        }
+
+        function onResults(results) {
+            // Update Canvas size to match window
+            if(canvasElement.width !== window.innerWidth) {
+                canvasElement.width = window.innerWidth;
+                canvasElement.height = window.innerHeight;
+            }
+            
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            
+            // Draw the webcam image as background
+            if (results.image) {
+                // To fill the screen properly like object-fit: cover
+                const canvasRatio = canvasElement.width / canvasElement.height;
+                const videoRatio = results.image.width / results.image.height;
+                let drawWidth, drawHeight, drawX, drawY;
+
+                if (canvasRatio > videoRatio) {
+                    drawWidth = canvasElement.width;
+                    drawHeight = canvasElement.width / videoRatio;
+                    drawX = 0;
+                    drawY = (canvasElement.height - drawHeight) / 2;
+                } else {
+                    drawHeight = canvasElement.height;
+                    drawWidth = canvasElement.height * videoRatio;
+                    drawX = (canvasElement.width - drawWidth) / 2;
+                    drawY = 0;
+                }
+                
+                canvasCtx.drawImage(results.image, drawX, drawY, drawWidth, drawHeight);
+            }
+
+            // Draw visual feedback (Mesh) if in game
+            if (GameState.isPlaying && results.multiFaceLandmarks && results.multiFaceLandmarks.length > 0) {
+                const landmarks = results.multiFaceLandmarks[0];
+                
+                // Nose Tip is Landmark 1
+                const nose = landmarks[1];
+                
+                // Cursor mapping - The canvas is flipped visually via CSS `transform: scaleX(-1)`.
+                // เราต้องสลับแกน X (1 - nose.x) เพื่อให้ Cursor เคลื่อนที่ตรงกับภาพที่สะท้อนเหมือนกระจก
+                const mappedX = (1 - nose.x) * window.innerWidth;
+                const mappedY = nose.y * window.innerHeight;
+                
+                // Smooth cursor movement (Lerp)
+                GameState.cursor.x += (mappedX - GameState.cursor.x) * 0.5;
+                GameState.cursor.y += (mappedY - GameState.cursor.y) * 0.5;
+                
+                // Optional: Draw subtle mesh points on canvas (Need to use nose.x directly since canvas is flipped)
+                canvasCtx.fillStyle = 'rgba(0, 243, 255, 0.4)';
+                for (let i = 0; i < landmarks.length; i+=10) { 
+                    const pt = landmarks[i];
+                    canvasCtx.beginPath();
+                    // Draw points matching the drawn image
+                    canvasCtx.arc(pt.x * canvasElement.width, pt.y * canvasElement.height, 2, 0, 2 * Math.PI);
+                    canvasCtx.fill();
+                }
+            }
+            canvasCtx.restore();
+        }
+
+        function enableFallbackMode() {
+            GameState.fallbackMode = true;
+            document.getElementById('tracking_status').innerText = 'Mode: Mouse/Touch';
+            document.getElementById('tracking_status').className = 'text-xs text-yellow-400';
+            
+            // Mouse listener
+            window.addEventListener('mousemove', (e) => {
+                GameState.cursor.x = e.clientX;
+                GameState.cursor.y = e.clientY;
+            });
+            // Touch listener
+            window.addEventListener('touchmove', (e) => {
+                GameState.cursor.x = e.touches[0].clientX;
+                GameState.cursor.y = e.touches[0].clientY;
+            }, {passive: false});
+
+            startGame();
+        }
+
+        // --- STREAMING_CHUNK:Game Logic and Loop... ---
+        let lastTime = 0;
+        let fpsCounter = 0;
+        let fpsTimer = 0;
+        let gameTimerInterval;
+
+        // Level Specific Variables
+        let l1_grabbedItem = null;
+        let l1_hoverTime = 0;
+        let l1_itemsLeft = 0;
+        
+        let l2_objects = [];
+        let l2_spawnTimer = 0;
+        let l2_playerPos = window.innerWidth / 2;
+
+        let l3_currentQ = 0;
+        let l3_hoverLeftTime = 0;
+        let l3_hoverRightTime = 0;
+
+        function startGame() {
+            initAudio();
+            startBGM(); // เริ่มเล่นเพลงพื้นหลัง
+            document.getElementById('start_screen').classList.add('hidden');
+            document.getElementById('hud').classList.remove('hidden');
+            document.getElementById('game_container').classList.remove('hidden');
+            cursorEl.style.display = 'block';
+            
+            GameState.level = 0;
+            GameState.score = 0;
+            GameState.totalTime = 0;
+            
+            loadLevel(GameState.level);
+            
+            lastTime = performance.now();
+            requestAnimationFrame(gameLoop);
+        }
+
+        function loadLevel(levelIndex) {
+            if(levelIndex >= LevelData.length) {
+                showVictory();
+                return;
+            }
+            
+            const data = LevelData[levelIndex];
+            GameState.isPlaying = false; // Pause loop updates briefly
+            GameState.timeLeft = data.time;
+            GameState.combo = 0;
+            updateHUD(data);
+            
+            const container = document.getElementById('game_container');
+            container.innerHTML = ''; // Clear old
+
+            // Show level intro banner
+            const banner = document.createElement('div');
+            banner.className = 'absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 glass-panel p-8 text-center z-40 transition-opacity duration-1000';
+            banner.innerHTML = `<h2 class="text-3xl font-bold text-neonCyan mb-2">${data.title}</h2><p>${data.desc}</p>`;
+            container.appendChild(banner);
+
+            setTimeout(() => {
+                banner.style.opacity = '0';
+                setTimeout(() => {
+                    banner.remove();
+                    setupLevelEnvironment(data, container);
+                    GameState.isPlaying = true;
+                    startTimer();
+                }, 1000);
+            }, 2500);
+        }
+
+        function startTimer() {
+            clearInterval(gameTimerInterval);
+            document.getElementById('hud_time').innerText = GameState.timeLeft;
+            gameTimerInterval = setInterval(() => {
+                if(!GameState.isPlaying) return;
+                GameState.timeLeft--;
+                GameState.totalTime++;
+                document.getElementById('hud_time').innerText = GameState.timeLeft;
+                
+                if(GameState.timeLeft <= 0) {
+                    clearInterval(gameTimerInterval);
+                    showLevelCompleteFact();
+                }
+            }, 1000);
+        }
+
+        // --- STREAMING_CHUNK:Knowledge Modal Logic... ---
+        function showLevelCompleteFact() {
+            GameState.isPlaying = false;
+            clearInterval(gameTimerInterval);
+            playSound('level_clear');
+            
+            const factScreen = document.getElementById('level_complete_screen');
+            const factText = document.getElementById('level_fact_text');
+            
+            // นำข้อความเกร็ดความรู้จากด่านปัจจุบันมาแสดง
+            factText.innerText = LevelData[GameState.level].fact;
+            factScreen.classList.remove('hidden');
+            
+            // ซ่อนเกมชั่วคราวระหว่างอ่าน
+            document.getElementById('game_container').innerHTML = '';
+        }
+
+        function updateHUD(data) {
+            document.getElementById('hud_level').innerText = GameState.level + 1;
+            document.getElementById('hud_title').innerText = data.title;
+            updateScoreUI();
+        }
+
+        function updateScoreUI() {
+            document.getElementById('hud_score').innerText = GameState.score;
+            const comboEl = document.getElementById('hud_combo_container');
+            if(GameState.combo > 1) {
+                comboEl.classList.remove('hidden');
+                document.getElementById('hud_combo').innerText = 'x' + GameState.combo;
+                comboEl.classList.add('glow-pulse');
+                setTimeout(()=>comboEl.classList.remove('glow-pulse'), 500);
+            } else {
+                comboEl.classList.add('hidden');
+            }
+        }
+
+        function addScore(points) {
+            const multi = GameState.combo > 0 ? GameState.combo : 1;
+            const totalAdd = points > 0 ? points * multi : points;
+            GameState.score += totalAdd;
+            if(points > 0) {
+                GameState.combo++;
+                playSound('success');
+            } else {
+                GameState.combo = 0;
+                playSound('error');
+            }
+            updateScoreUI();
+            createFloatingText(points > 0 ? `+${totalAdd}` : `${totalAdd}`, GameState.cursor.x, GameState.cursor.y, points > 0 ? '#00ff88' : '#ff0044');
+        }
+
+        function createFloatingText(text, x, y, color) {
+            const el = document.createElement('div');
+            el.className = 'absolute font-bold text-2xl pointer-events-none transition-all duration-1000 ease-out z-50';
+            el.style.left = x + 'px';
+            el.style.top = y + 'px';
+            el.style.color = color;
+            el.style.textShadow = '0 0 10px black';
+            el.innerText = text;
+            document.getElementById('ui_layer').appendChild(el);
+            
+            setTimeout(() => {
+                el.style.transform = 'translateY(-50px)';
+                el.style.opacity = '0';
+            }, 50);
+            setTimeout(() => el.remove(), 1050);
+        }
+
+        // --- STREAMING_CHUNK:Level Specific Setups (Level 1, 2, 3)... ---
+        function setupLevelEnvironment(data, container) {
+            if(data.type === 'match') {
+                l1_itemsLeft = data.items.length;
+                const width = window.innerWidth;
+                const height = window.innerHeight;
+                
+                // Spawn Products (Targets) at bottom
+                data.items.forEach((item, index) => {
+                    const zone = document.createElement('div');
+                    zone.className = 'product-zone';
+                    zone.style.left = `${(width / data.items.length) * index + (width / data.items.length)/2 - 60}px`;
+                    zone.style.bottom = '10%';
+                    zone.dataset.id = item.id;
+                    zone.innerHTML = `<span class="text-sm text-gray-300">ใส่</span><span class="text-xl text-white">${item.product}</span>`;
+                    container.appendChild(zone);
+                });
+
+                // Spawn Minerals (Draggables) จัดเรียงให้เป็นระเบียบด้านบน
+                const itemWidth = 80;
+                // คำนวณช่องว่างให้พอดีกับหน้าจอ
+                const gap = (width - (itemWidth * data.items.length)) / (data.items.length + 1);
+                
+                data.items.forEach((item, index) => {
+                    const el = document.createElement('div');
+                    el.className = 'mineral-item glass-panel cursor-pointer';
+                    el.style.background = `radial-gradient(circle at 30% 30%, ${item.color}, #1e293b)`;
+                    
+                    // จัดตำแหน่งให้เรียงกันแนวนอน
+                    const posX = `${gap + index * (itemWidth + gap)}px`;
+                    const posY = '120px';
+                    
+                    el.style.left = posX;
+                    el.style.top = posY;
+                    
+                    el.dataset.id = item.id;
+                    el.dataset.origX = posX; // เก็บตำแหน่งเดิมไว้
+                    el.dataset.origY = posY;
+                    
+                    el.innerText = item.name;
+                    container.appendChild(el);
+                });
+            } 
+            else if (data.type === 'catch') {
+                l2_objects = [];
+                // Player visual for Catch level
+                const cart = document.createElement('div');
+                cart.id = 'player_cart';
+                cart.className = 'absolute bottom-10 w-32 h-16 glass-panel flex justify-center items-center rounded-b-xl rounded-t-sm border-t-0 shadow-[0_-5px_15px_rgba(0,255,255,0.3)]';
+                cart.innerHTML = '<span class="text-xl">🛒</span>';
+                container.appendChild(cart);
+            }
+            else if (data.type === 'quiz') {
+                l3_currentQ = 0;
+                renderQuizQuestion(container, data.questions[l3_currentQ]);
+            }
+        }
+
+        function renderQuizQuestion(container, qData) {
+            container.innerHTML = '';
+            
+            const qBox = document.createElement('div');
+            qBox.className = 'absolute top-1/4 left-1/2 transform -translate-x-1/2 glass-panel p-6 w-3/4 max-w-2xl text-center text-2xl font-bold text-white';
+            qBox.innerText = qData.q;
+            container.appendChild(qBox);
+
+            const optContainer = document.createElement('div');
+            optContainer.className = 'absolute top-1/2 left-0 w-full flex justify-around px-10 mt-10';
+            
+            // Left Option
+            const leftOpt = document.createElement('div');
+            leftOpt.id = 'quiz_opt_0';
+            leftOpt.className = 'glass-panel p-10 w-1/3 text-center text-3xl font-bold text-neonCyan transition-all border-2 border-transparent';
+            leftOpt.innerHTML = `${qData.opts[0]}<div class="h-2 w-0 bg-neonCyan mt-4 rounded transition-all duration-100" id="prog_0"></div>`;
+            optContainer.appendChild(leftOpt);
+
+            // Right Option
+            const rightOpt = document.createElement('div');
+            rightOpt.id = 'quiz_opt_1';
+            rightOpt.className = 'glass-panel p-10 w-1/3 text-center text-3xl font-bold text-neonPurple transition-all border-2 border-transparent';
+            rightOpt.innerHTML = `${qData.opts[1]}<div class="h-2 w-0 bg-neonPurple mt-4 rounded transition-all duration-100" id="prog_1"></div>`;
+            optContainer.appendChild(rightOpt);
+
+            container.appendChild(optContainer);
+        }
+
+        // --- STREAMING_CHUNK:Main Game Loop (Update & Render)... ---
+        function gameLoop(time) {
+            const deltaTime = time - lastTime;
+            lastTime = time;
+            
+            // FPS Counter
+            fpsCounter++;
+            fpsTimer += deltaTime;
+            if(fpsTimer >= 1000) {
+                document.getElementById('fps_counter').innerText = `FPS: ${fpsCounter}`;
+                fpsCounter = 0;
+                fpsTimer = 0;
+            }
+
+            // Update Cursor Visual
+            cursorEl.style.left = `${GameState.cursor.x}px`;
+            cursorEl.style.top = `${GameState.cursor.y}px`;
+
+            if(GameState.isPlaying) {
+                const data = LevelData[GameState.level];
+                
+                if(data.type === 'match') updateLevel1(deltaTime);
+                else if(data.type === 'catch') updateLevel2(deltaTime);
+                else if(data.type === 'quiz') updateLevel3(deltaTime);
+            }
+
+            updateParticles(deltaTime);
+            requestAnimationFrame(gameLoop);
+        }
+
+        function distance(x1, y1, x2, y2) {
+            return Math.sqrt(Math.pow(x2 - x1, 2) + Math.pow(y2 - y1, 2));
+        }
+
+        // --- STREAMING_CHUNK:Level Specific Logic processing... ---
+        function updateLevel1(dt) {
+            const minerals = document.querySelectorAll('.mineral-item');
+            let isHovering = false;
+
+            if (l1_grabbedItem) {
+                // Move item with cursor
+                l1_grabbedItem.style.left = `${GameState.cursor.x - 40}px`; // center offset
+                l1_grabbedItem.style.top = `${GameState.cursor.y - 40}px`;
+                cursorEl.classList.add('cursor-active');
+
+                // Check Drop on Zone
+                const zones = document.querySelectorAll('.product-zone');
+                let overZone = false;
+                zones.forEach(zone => {
+                    const rect = zone.getBoundingClientRect();
+                    const zX = rect.left + rect.width/2;
+                    const zY = rect.top + rect.height/2;
+                    if(distance(GameState.cursor.x, GameState.cursor.y, zX, zY) < 60) {
+                        overZone = true;
+                        zone.style.borderColor = '#00f3ff';
+                        zone.style.background = 'rgba(0, 243, 255, 0.2)';
+                        
+                        // "Drop" logic (hovering over zone for 0.5s while holding item)
+                        l1_hoverTime += dt;
+                        if(l1_hoverTime > 500) {
+                            if(l1_grabbedItem.dataset.id === zone.dataset.id) {
+                                // Correct Match
+                                addScore(50);
+                                l1_grabbedItem.remove();
+                                zone.style.background = 'rgba(0, 255, 136, 0.4)';
+                                zone.style.borderColor = '#00ff88';
+                                zone.innerHTML += `<div class="absolute -top-4 -right-4 text-2xl">✅</div>`;
+                                l1_grabbedItem = null;
+                                l1_itemsLeft--;
+                                if(l1_itemsLeft <= 0) setTimeout(() => { showLevelCompleteFact(); }, 1000);
+                            } else {
+                                // Wrong Match - เด้งกลับไปตำแหน่งเดิม
+                                addScore(-10);
+                                l1_grabbedItem.style.left = l1_grabbedItem.dataset.origX;
+                                l1_grabbedItem.style.top = l1_grabbedItem.dataset.origY;
+                                l1_grabbedItem = null;
+                            }
+                            l1_hoverTime = 0;
+                        }
+                    } else {
+                        zone.style.borderColor = '#bc13fe';
+                        zone.style.background = 'rgba(188, 19, 254, 0.1)';
+                    }
+                });
+                
+                if(!overZone) l1_hoverTime = 0;
+
+            } else {
+                // Check Grab (Hover over mineral)
+                cursorEl.classList.remove('cursor-active');
+                minerals.forEach(min => {
+                    const rect = min.getBoundingClientRect();
+                    const mX = rect.left + rect.width/2;
+                    const mY = rect.top + rect.height/2;
+                    
+                    if(distance(GameState.cursor.x, GameState.cursor.y, mX, mY) < 50) {
+                        isHovering = true;
+                        min.style.transform = 'scale(1.1)';
+                        min.style.boxShadow = '0 0 15px #00f3ff';
+                        l1_hoverTime += dt;
+                        
+                        // Hover for 0.8s to grab
+                        if(l1_hoverTime > 800) {
+                            l1_grabbedItem = min;
+                            playSound('grab');
+                            l1_hoverTime = 0;
+                        }
+                    } else {
+                        min.style.transform = 'scale(1)';
+                        min.style.boxShadow = 'none';
+                    }
+                });
+                
+                if(!isHovering) l1_hoverTime = 0;
+            }
+        }
+
+        function updateLevel2(dt) {
+            const data = LevelData[GameState.level];
+            const cart = document.getElementById('player_cart');
+            
+            // Move cart smoothly towards cursor X
+            l2_playerPos += (GameState.cursor.x - l2_playerPos) * 0.1;
+            cart.style.left = `${l2_playerPos - 64}px`; // 64 is half width
+
+            // Spawner
+            l2_spawnTimer += dt;
+            if(l2_spawnTimer > 1000) { // Spawn every 1s
+                l2_spawnTimer = 0;
+                const isGood = Math.random() > 0.3;
+                const template = isGood ? data.targets[Math.floor(Math.random()*data.targets.length)] : data.enemies[0];
+                
+                const obj = document.createElement('div');
+                obj.className = 'absolute w-12 h-12 rounded-lg flex items-center justify-center font-bold text-xs text-white z-20';
+                obj.style.background = `linear-gradient(45deg, ${template.color}, #333)`;
+                obj.style.left = `${Math.random() * (window.innerWidth - 50)}px`;
+                obj.style.top = '-50px';
+                obj.innerText = template.name;
+                
+                document.getElementById('game_container').appendChild(obj);
+                
+                l2_objects.push({
+                    el: obj,
+                    y: -50,
+                    speed: 2 + Math.random() * 3,
+                    data: template
+                });
+            }
+
+            // Move objects & Collision
+            const cartRect = cart.getBoundingClientRect();
+            
+            for(let i = l2_objects.length - 1; i >= 0; i--) {
+                let obj = l2_objects[i];
+                obj.y += obj.speed;
+                obj.el.style.top = `${obj.y}px`;
+                
+                const objRect = obj.el.getBoundingClientRect();
+                
+                // Collision with cart
+                if (objRect.bottom > cartRect.top && objRect.top < cartRect.bottom &&
+                    objRect.right > cartRect.left && objRect.left < cartRect.right) {
+                    
+                    addScore(obj.data.points);
+                    obj.el.remove();
+                    l2_objects.splice(i, 1);
+                    
+                    // Visual feedback on cart
+                    cart.style.transform = 'scale(1.1)';
+                    setTimeout(()=>cart.style.transform='scale(1)', 100);
+                } 
+                // Missed object
+                else if (obj.y > window.innerHeight) {
+                    if(obj.data.type === 'good') {
+                        GameState.combo = 0; // reset combo if miss good stuff
+                        updateScoreUI();
+                    }
+                    obj.el.remove();
+                    l2_objects.splice(i, 1);
+                }
+            }
+        }
+
+        function updateLevel3(dt) {
+            const data = LevelData[GameState.level];
+            const qData = data.questions[l3_currentQ];
+            
+            const w = window.innerWidth;
+            const opt0 = document.getElementById('quiz_opt_0');
+            const opt1 = document.getElementById('quiz_opt_1');
+            const prog0 = document.getElementById('prog_0');
+            const prog1 = document.getElementById('prog_1');
+
+            const hoverThreshold = 1500; // 1.5 seconds to confirm
+
+            if(GameState.cursor.x < w/3) { // Left zone
+                l3_hoverLeftTime += dt;
+                l3_hoverRightTime = 0;
+                opt0.style.borderColor = '#00f3ff';
+                opt0.style.boxShadow = '0 0 20px #00f3ff';
+                prog0.style.width = `${(l3_hoverLeftTime/hoverThreshold)*100}%`;
+                cursorEl.classList.add('cursor-active');
+            } 
+            else if (GameState.cursor.x > (w*2)/3) { // Right zone
+                l3_hoverRightTime += dt;
+                l3_hoverLeftTime = 0;
+                opt1.style.borderColor = '#bc13fe';
+                opt1.style.boxShadow = '0 0 20px #bc13fe';
+                prog1.style.width = `${(l3_hoverRightTime/hoverThreshold)*100}%`;
+                cursorEl.classList.add('cursor-active');
+            } 
+            else { // Middle (Neutral)
+                l3_hoverLeftTime = 0;
+                l3_hoverRightTime = 0;
+                opt0.style.borderColor = 'transparent'; opt0.style.boxShadow = 'none';
+                opt1.style.borderColor = 'transparent'; opt1.style.boxShadow = 'none';
+                prog0.style.width = '0%'; prog1.style.width = '0%';
+                cursorEl.classList.remove('cursor-active');
+            }
+
+            // Answer evaluation
+            let selectedAns = -1;
+            if(l3_hoverLeftTime >= hoverThreshold) selectedAns = 0;
+            if(l3_hoverRightTime >= hoverThreshold) selectedAns = 1;
+
+            if(selectedAns !== -1) {
+                GameState.isPlaying = false; // Pause while showing result
+                if(selectedAns === qData.ans) {
+                    addScore(100);
+                    (selectedAns === 0 ? opt0 : opt1).style.background = 'rgba(0, 255, 136, 0.3)';
+                } else {
+                    addScore(-20);
+                    (selectedAns === 0 ? opt0 : opt1).style.background = 'rgba(255, 0, 68, 0.3)';
+                    // Highlight correct one
+                    (qData.ans === 0 ? opt0 : opt1).style.borderColor = '#00ff88';
+                }
+
+                setTimeout(() => {
+                    l3_currentQ++;
+                    if(l3_currentQ < data.questions.length) {
+                        renderQuizQuestion(document.getElementById('game_container'), data.questions[l3_currentQ]);
+                        GameState.isPlaying = true;
+                        l3_hoverLeftTime = 0; l3_hoverRightTime = 0;
+                    } else {
+                        showLevelCompleteFact();
+                    }
+                }, 1500);
+            }
+        }
+
+        // --- STREAMING_CHUNK:Background Particle System... ---
+        const bgCanvas = document.getElementById('bg_particles');
+        const bgCtx = bgCanvas.getContext('2d');
+        let particles = [];
+        
+        function initParticles() {
+            bgCanvas.width = window.innerWidth;
+            bgCanvas.height = window.innerHeight;
+            for(let i=0; i<50; i++) {
+                particles.push({
+                    x: Math.random() * bgCanvas.width,
+                    y: Math.random() * bgCanvas.height,
+                    size: Math.random() * 2 + 1,
+                    speedY: Math.random() * 0.5 + 0.1,
+                    opacity: Math.random() * 0.5 + 0.1
+                });
+            }
+        }
+
+        function updateParticles(dt) {
+            bgCtx.clearRect(0, 0, bgCanvas.width, bgCanvas.height);
+            bgCtx.fillStyle = 'white';
+            particles.forEach(p => {
+                p.y -= p.speedY;
+                if(p.y < 0) {
+                    p.y = bgCanvas.height;
+                    p.x = Math.random() * bgCanvas.width;
+                }
+                bgCtx.globalAlpha = p.opacity;
+                bgCtx.beginPath();
+                bgCtx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                bgCtx.fill();
+            });
+            bgCtx.globalAlpha = 1.0;
+        }
+        initParticles();
+        window.addEventListener('resize', initParticles);
+
+        // --- STREAMING_CHUNK:Victory Screen and Event Listeners... ---
+        function showVictory() {
+            GameState.isPlaying = false;
+            clearInterval(gameTimerInterval);
+            stopBGM(); // หยุดเพลงเมื่อจบเกมทั้งหมด
+            document.getElementById('game_container').classList.add('hidden');
+            document.getElementById('hud').classList.add('hidden');
+            
+            const vicScreen = document.getElementById('victory_screen');
+            vicScreen.classList.remove('hidden');
+            
+            document.getElementById('final_score').innerText = GameState.score;
+            document.getElementById('final_time').innerText = GameState.totalTime;
+
+            // Calculate Stars
+            let stars = 1;
+            if (GameState.score > 300) stars = 2;
+            if (GameState.score > 500) stars = 3;
+
+            const starContainer = document.getElementById('star_container');
+            starContainer.innerHTML = '';
+            for(let i=0; i<3; i++) {
+                const s = document.createElement('div');
+                s.className = `text-5xl transition-transform duration-500 transform scale-0 ${i < stars ? 'text-yellow-400 drop-shadow-[0_0_10px_rgba(255,215,0,0.8)]' : 'text-gray-600'}`;
+                s.innerText = '★';
+                starContainer.appendChild(s);
+                setTimeout(() => { s.classList.remove('scale-0'); s.classList.add('scale-100'); }, i * 300 + 100);
+            }
+        }
+
+        // Setup Buttons
+        document.getElementById('btn_start').addEventListener('click', () => {
+            initAudio(); // Initialize audio context on first user gesture
+            initMediaPipe();
+        });
+
+        // ปุ่มไปด่านถัดไปหลังจากอ่านเกร็ดความรู้จบ
+        document.getElementById('btn_next_level').addEventListener('click', () => {
+            playSound('success');
+            document.getElementById('level_complete_screen').classList.add('hidden');
+            GameState.level++;
+            loadLevel(GameState.level);
+        });
+
+        document.getElementById('btn_restart').addEventListener('click', () => {
+            document.getElementById('victory_screen').classList.add('hidden');
+            startGame();
+        });
+
+    </script>
+</body>
+</html>
